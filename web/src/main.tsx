@@ -12,7 +12,7 @@ import { Review, Suspended } from './review'
 import { LEARN_AHEAD_MS } from './session'
 import { deckGroups, deckTree, listed, type DeckRow } from './study'
 import { Stats } from './stats'
-import { setTheme, theme, THEMES } from './theme'
+import { ThemeSwitch } from './theme'
 import './style.css'
 
 function Login() {
@@ -99,15 +99,6 @@ async function fetchDecks(): Promise<DeckRow[]> {
   return deckTree(counts.data.map((d: DeckRow) => ({ ...d, made_here: ids.has(d.deck_id) })))
 }
 
-function Appearance() {
-  const [now, setNow] = useState(theme)
-  return (
-    <fieldset class="theme"><legend>Appearance</legend><div class="pick">
-      {THEMES.map(([value, name]) => <label key={value}><input type="radio" name="theme" value={value} checked={now === value} onChange={() => { setTheme(value); setNow(value) }} />{name}</label>)}
-    </div></fieldset>
-  )
-}
-
 function Decks() {
   const [decks, setDecks] = useState<DeckRow[] | null>(null)
   const [error, setError] = useState('')
@@ -119,6 +110,7 @@ function Decks() {
   return (
     <main>
       <header class="today">
+        <ThemeSwitch />
         <h1>Decks</h1>
         {!!decks?.length && <p>{waiting ? `${waiting.toLocaleString()} ${waiting === 1 ? 'review' : 'reviews'} waiting` : 'No reviews waiting'}</p>}
         {decks && <nav class="new-buttons"><a class="button" href="#new-card"><Icon name="add" />New card</a><a class="button second" href="#new-deck"><Icon name="add" />New deck</a></nav>}
@@ -127,7 +119,6 @@ function Decks() {
       {!decks && !error && <p class="muted">Loading…</p>}
       {decks?.length === 0 && <p>No decks yet. Make one with New deck, or run the Anki import.</p>}
       {!!decks?.length && <DeckList decks={decks} />}
-      <Appearance />
       <footer class="foot">
         {decks && <><a href="#manage">Manage decks</a><a href="#suspended">Suspended</a><a href="#ai">AI settings</a></>}
         <button class="quiet" onClick={() => db.auth.signOut({ scope: 'local' })}>Sign out</button>

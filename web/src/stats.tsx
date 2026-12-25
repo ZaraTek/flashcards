@@ -1,3 +1,4 @@
+import { ThemeSwitch } from './theme'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { face } from './card'
 import { rpc, studyToday } from './db'
@@ -210,7 +211,7 @@ export function Stats({ load }: { load: () => Promise<DeckRow[]> }) {
   const asked = total(slice, 'young') + total(slice, 'mature'), goal = s?.data.goal
   return (
     <main>
-      <header class="today"><h1>Stats</h1></header>
+      <header class="today"><ThemeSwitch /><h1>Stats</h1></header>
       <div class="pair filters">
         <label>Deck<select value={deckId} onChange={(e) => setDeckId(e.currentTarget.value)}><option value="">All decks</option>
           {decks.map((d) => <option key={d.deck_id} value={String(d.deck_id)}>{'\u2003'.repeat(d.depth)}{d.label}</option>)}</select></label>

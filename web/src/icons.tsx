@@ -11,6 +11,8 @@ const PATHS = {
   open: 'M6 9l6 6 6-6',
   cards: 'M4 8h12v13H4zM8 8V4h12v13h-4',
   stats: 'M5 20v-7M12 20V4M19 20v-11',
+  sun: 'M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5',
+  moon: 'M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z',
   check: 'M4 12.5l5.5 5.5L20 6.5',
 }
 export const Icon = ({ name }: { name: keyof typeof PATHS }) => (

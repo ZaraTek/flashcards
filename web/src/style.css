@@ -74,8 +74,12 @@ label input, label textarea, label select { font-size: 1.05rem; font-weight: 400
 .foot { margin-top: 1.5rem; display: flex; flex-wrap: wrap; justify-content: center; }
 .foot a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .7rem; font-weight: 500; text-decoration: none; }
 
-.theme { max-width: 24rem; margin: 2rem auto 0; padding: 0; border: 0; min-width: 0; }
-.theme legend { padding: 0; margin: 0 auto .4rem; font-size: .9rem; font-weight: 500; color: var(--muted); }
+/* Light and dark. The button is bigger than it looks, to be easy to tap. */
+.flip { float: right; width: 52px; padding: 0; margin: -.2rem -.25rem 0 .5rem; background: none; }
+.flip span { display: flex; width: 42px; height: 24px; padding: 2px; border-radius: 12px; background: var(--line); }
+.flip .icon { width: 20px; height: 20px; padding: 4px; border-radius: 50%; background: var(--surface); color: var(--muted); stroke-width: 2.5; transition: transform .15s; }
+.flip[aria-checked=true] .icon { transform: translateX(18px); }
+@media (prefers-reduced-motion: reduce) { .flip .icon { transition: none; } }
 
 /* The two main pages, switched at the bottom */
 .tabs { position: fixed; inset: auto 0 0; z-index: 1; display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--line);
