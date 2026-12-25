@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+.env*
+!.env.example
+*.anki2*
+*.apkg
+*.colpkg
+.DS_Store
