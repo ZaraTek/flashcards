@@ -3,13 +3,15 @@
 -- It only touches the "flashcards" schema, keeps every card and review, and changes
 -- nothing if it fails.
 --
--- A deck's limit covers its subdecks too, however they are opened. 9999 or more,
--- as Anki stores it, means no limit. Archiving a deck hides its subdecks as well.
+-- A deck's limits, for new cards and for reviews, cover its subdecks too, however they are
+-- opened. For new cards 9999 or more, as Anki stores it, means no limit. Archiving a deck hides its subdecks as well.
 
 begin;
 
 alter table flashcards.decks add column if not exists archived boolean not null default false;
 alter table flashcards.decks add column if not exists add_style text check (add_style in ('english', 'turkish', 'idea'));
+-- Not Anki's own review limit (reviews_per_day), which this app has never applied.
+alter table flashcards.decks add column if not exists review_limit integer check (review_limit >= 0);
 alter table flashcards.decks add column if not exists daily_goal integer check (daily_goal > 0);
 alter table flashcards.settings add column if not exists daily_goal integer check (daily_goal > 0);
 alter table flashcards.notes add column if not exists request_id uuid unique;
@@ -33,12 +35,21 @@ language sql stable security invoker set search_path = '' as $$
   group by c.deck_id;
 $$;
 
+-- How many cards due for review were answered today. Learning cards don't count.
+create or replace function flashcards.reviewed_today(p_today date) returns table (deck_id bigint, n bigint)
+language sql stable security invoker set search_path = '' as $$
+  select c.deck_id, count(*) from flashcards.reviews r join flashcards.cards c on c.id = r.card_id
+  where r.rating > 0 and r.kind = 1
+    and r.reviewed_at >= (select (p_today + make_interval(hours => rollover_hour)) at time zone timezone from flashcards.settings)
+  group by c.deck_id;
+$$;
+
 -- Counts for each deck on its own. The app adds up subdecks and applies the limits.
 drop function if exists flashcards.deck_counts(date, timestamptz);
 create function flashcards.deck_counts(p_today date, p_now timestamptz default now())
 returns table (deck_id bigint, name text, new_count bigint, learning_count bigint, due_count bigint, total bigint,
   new_limit integer, new_today bigint, archived boolean, add_style text,
-  goal integer, studied_today bigint)
+  goal integer, studied_today bigint, review_limit integer, reviewed_today bigint)
 language sql stable security invoker set search_path = '' as $$
   select d.id, d.name,
     count(c.id) filter (where c.state = 'new' and not c.suspended),
@@ -46,10 +57,11 @@ language sql stable security invoker set search_path = '' as $$
       and (c.due_at <= p_now or c.due_on <= p_today)),
     count(c.id) filter (where c.state = 'review' and not c.suspended and c.due_on <= p_today),
     count(c.id), d.new_per_day, coalesce(max(t.n), 0), d.archived, d.add_style,
-    d.daily_goal, coalesce(max(s.n), 0)
+    d.daily_goal, coalesce(max(s.n), 0), d.review_limit, coalesce(max(v.n), 0)
   from flashcards.decks d left join flashcards.cards c on c.deck_id = d.id
     left join flashcards.new_today(p_today) t on t.deck_id = d.id
     left join flashcards.studied_today(p_today) s on s.deck_id = d.id
+    left join flashcards.reviewed_today(p_today) v on v.deck_id = d.id
   group by d.id order by d.name;
 $$;
 
@@ -58,6 +70,15 @@ language plpgsql security invoker set search_path = '' as $$
 begin
   if p_limit < 0 then raise exception 'The limit can''t be below 0'; end if;
   update flashcards.decks set new_per_day = coalesce(p_limit, 9999) where id = p_deck;
+  if not found then raise exception 'deck not found'; end if;
+end $$;
+
+-- No number means no limit.
+create or replace function flashcards.set_review_limit(p_deck bigint, p_limit integer) returns void
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if p_limit < 0 then raise exception 'The limit can''t be below 0'; end if;
+  update flashcards.decks set review_limit = p_limit where id = p_deck;
   if not found then raise exception 'deck not found'; end if;
 end $$;
 
@@ -138,26 +159,49 @@ begin
   delete from flashcards.decks where id = any(gone);
 end $$;
 
--- As in review.sql, but new cards stop at the limits of their deck and every deck above it,
--- and archived subdecks are left out.
+-- Applies limits to a list of cards in order: the deepest deck first, keeping the cards that
+-- come first. `room` is what each limited deck has left today, by name.
+create or replace function flashcards.keep_within(ids bigint[], names text[], room jsonb) returns bigint[]
+language plpgsql immutable security invoker set search_path = '' as $$
+declare d record;
+begin
+  for d in select key as name, value::bigint as cap from jsonb_each_text(room)
+    order by array_length(string_to_array(key, '::'), 1) desc
+  loop
+    select coalesce(array_agg(id order by o), '{}'), coalesce(array_agg(name order by o), '{}') into ids, names
+    from (select u.*, row_number() over (partition by (u.name = d.name or starts_with(u.name, d.name || '::')) order by u.o) as n
+      from unnest(ids, names) with ordinality u(id, name, o)) v
+    where n <= d.cap or not (name = d.name or starts_with(name, d.name || '::'));
+  end loop;
+  return ids;
+end $$;
+
+-- As in review.sql, but new cards and reviews stop at the limits of their deck and every deck
+-- above it, and archived subdecks are left out. The longest overdue reviews come first. Cards
+-- still being learned are never held back.
 create or replace function flashcards.study_queue(p_deck bigint, p_today date, p_limit integer default 500) returns jsonb
 language plpgsql stable security invoker set search_path = '' as $$
 declare
   root text := (select name from flashcards.decks where id = p_deck);
-  ids bigint[];
-  names text[];
   hidden text[] := array(select name from flashcards.decks where archived);
-  d record;
-  room jsonb;
+  ids bigint[]; names text[];
+  old_ids bigint[]; old_names text[];
+  room jsonb; old_room jsonb;
 begin
   -- What's left today in each limited deck that contains the chosen deck or sits inside it.
-  select coalesce(jsonb_object_agg(x.name, greatest(0, x.new_per_day - (
-      select coalesce(sum(t.n), 0) from flashcards.new_today(p_today) t join flashcards.decks s on s.id = t.deck_id
-      where s.name = x.name or starts_with(s.name, x.name || '::')))), '{}')
-  into room from flashcards.decks x
-  where x.new_per_day < 9999 and (x.name = root or starts_with(x.name, root || '::') or starts_with(root, x.name || '::'));
+  with near as (
+    select x.name, x.new_per_day, x.review_limit from flashcards.decks x
+    where x.name = root or starts_with(x.name, root || '::') or starts_with(root, x.name || '::')),
+  fresh as (select s.name, t.n from flashcards.new_today(p_today) t join flashcards.decks s on s.id = t.deck_id),
+  seen as (select s.name, t.n from flashcards.reviewed_today(p_today) t join flashcards.decks s on s.id = t.deck_id)
+  select
+    (select coalesce(jsonb_object_agg(x.name, greatest(0, x.new_per_day - (select coalesce(sum(f.n), 0) from fresh f
+      where f.name = x.name or starts_with(f.name, x.name || '::')))), '{}') from near x where x.new_per_day < 9999),
+    (select coalesce(jsonb_object_agg(x.name, greatest(0, x.review_limit - (select coalesce(sum(f.n), 0) from seen f
+      where f.name = x.name or starts_with(f.name, x.name || '::')))), '{}') from near x where x.review_limit is not null)
+  into room, old_room;
 
-  -- First cut: no deck can give more than the tightest limit above it. This keeps the loop below quick.
+  -- First cut: no deck can give more than the tightest limit above it. This keeps the next step quick.
   with decks as (
     select k.id, k.name, (select min(l.value::bigint) from jsonb_each_text(room) l
       where k.name = l.key or starts_with(k.name, l.key || '::')) as cap
@@ -170,28 +214,28 @@ begin
     window w as (order by c.template_ord, k.name collate "C", c.new_position, c.id))
   select coalesce(array_agg(id order by n), '{}'), coalesce(array_agg(name order by n), '{}') into ids, names
   from new where cap is null or own <= cap;
+  ids := flashcards.keep_within(ids, names, room);
 
-  -- Then each limit in turn, deepest deck first, keeping the cards that come first.
-  for d in select key as name, value::bigint as cap from jsonb_each_text(room)
-    order by array_length(string_to_array(key, '::'), 1) desc
-  loop
-    select coalesce(array_agg(id order by o), '{}'), coalesce(array_agg(name order by o), '{}') into ids, names
-    from (select u.*, row_number() over (partition by (u.name = d.name or starts_with(u.name, d.name || '::')) order by u.o) as n
-      from unnest(ids, names) with ordinality u(id, name, o)) v
-    where n <= d.cap or not (name = d.name or starts_with(name, d.name || '::'));
-  end loop;
+  select coalesce(array_agg(c.id order by c.due_on, md5(c.id::text || p_today)), '{}'),
+    coalesce(array_agg(k.name order by c.due_on, md5(c.id::text || p_today)), '{}') into old_ids, old_names
+  from flashcards.cards c join flashcards.decks k on k.id = c.deck_id
+  where c.state = 'review' and c.due_on <= p_today and not c.suspended and (k.name = root or starts_with(k.name, root || '::'))
+    and not exists (select 1 from unnest(hidden) h where k.name = h or starts_with(k.name, h || '::'));
+  old_ids := flashcards.keep_within(old_ids, old_names, old_room);
 
   return (
     with c as (
-      select c.id, c.state, c.due_at, c.due_on
+      select c.id, c.due_at, c.due_on
       from flashcards.cards c join flashcards.decks k on k.id = c.deck_id
-      where c.state <> 'new' and not c.suspended and (k.name = root or starts_with(k.name, root || '::'))
+      where c.state in ('learning', 'relearning') and not c.suspended and (k.name = root or starts_with(k.name, root || '::'))
         and not exists (select 1 from unnest(hidden) h where k.name = h or starts_with(k.name, h || '::'))),
+    due as (
+      select id, due_on from c where due_on <= p_today
+      union all select id, due_on from flashcards.cards where id = any(old_ids)),
     main as (
       select u.id, 'new' as kind, u.n, count(*) over () as total from unnest(ids) with ordinality u(id, n)
       union all
-      select id, 'due', row_number() over (order by due_on, md5(id::text || p_today)), count(*) over ()
-      from c where due_on <= p_today),
+      select id, 'due', row_number() over (order by due_on, md5(id::text || p_today)), count(*) over () from due),
     front as (
       select id, kind, n::float8 / (total + 1) as place from main order by place, kind limit p_limit)
     select jsonb_build_object(

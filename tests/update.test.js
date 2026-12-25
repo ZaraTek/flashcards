@@ -8,7 +8,7 @@ const [me, other] = Object.values(USERS), day = '2026-12-24'
 const call = (db, uid, sql, args = []) => as(db, uid, async (tx) => (await tx.query(sql, args)).rows)
 const queue = async (db, deck) => (await call(db, me, 'select flashcards.study_queue($1, $2) q', [deck, day]))[0].q
 const tree = async (db) => deckTree((await call(db, me, 'select * from flashcards.deck_counts($1)', [day])).map((r) =>
-  ({ ...r, new_count: +r.new_count, learning_count: +r.learning_count, due_count: +r.due_count, total: +r.total, new_today: +r.new_today })))
+  ({ ...r, new_count: +r.new_count, learning_count: +r.learning_count, due_count: +r.due_count, total: +r.total, new_today: +r.new_today, reviewed_today: +r.reviewed_today })))
 const limit = (db, id, n, uid = me) => call(db, uid, 'select flashcards.set_new_limit($1, $2)', [id, n])
 
 /** decks: name -> number of new cards */
@@ -48,7 +48,7 @@ test('each deck has its own limit, and studying or undoing a new card changes wh
   assert.equal((await queue(db, id.A)).new_total, 4)
 })
 
-test('reviews are never held back by a limit', async () => {
+test('reviews are never held back by a limit on new cards', async () => {
   const db = await openDb(), id = await fill(db, { A: 3 })
   const [c] = (await queue(db, id.A)).main
   await study(db, c.id, '2026-12-01T15:00:00Z')
@@ -190,4 +190,64 @@ test('stats count study days, recall and weak cards from the whole history', asy
   assert.deepEqual(a.ahead, [[6, 9, 5, 1]])
   await assert.rejects(call(db, other, 'select flashcards.stats($1, 30)', [day]), /Import your cards/)
   await assert.rejects(call(db, null, 'select flashcards.stats($1, 30)', [day]), /permission denied/)
+})
+
+const reviewLimit = (db, id, n, uid = me) => call(db, uid, 'select flashcards.set_review_limit($1, $2)', [id, n])
+/** Make a deck's first cards due for review, the first one longest overdue. */
+const makeDue = (db, deck, n) => db.query(`update flashcards.cards c set state = 'review', interval_days = 5, stability = 5, difficulty = 5, due_on = date '${day}' - (100 - x.o)::int
+  from (select id, row_number() over (order by id) o from flashcards.cards where deck_id = $1) x where x.id = c.id and x.o <= $2`, [deck, n])
+const review = (db, card, at, request = randomUUID()) => call(db, me, 'select flashcards.answer_card($1, $2, 0, $3, $4)', [request, card,
+  { state: 'review', due_on: '2027-02-01', interval_days: 9, steps_left: 0, stability: 9, difficulty: 5, last_review_at: at, reps: 1, lapses: 0 },
+  { reviewed_at: at, rating: 3, kind: 1, interval: 9, last_interval: 5, duration_ms: 1 }]).then(() => request)
+
+test('a review limit keeps the longest overdue cards, counts what is done today, and leaves the rest alone', async () => {
+  const db = await openDb(), id = await fill(db, { A: 8, 'A::x': 6 })
+  await makeDue(db, id.A, 4); await makeDue(db, id['A::x'], 4)
+  await db.exec(`update flashcards.cards set state = 'relearning', due_on = '${day}' where id = (select max(id) from flashcards.cards where deck_id = ${id.A});
+    update flashcards.cards set state = 'learning', due_at = now() where id = (select max(id) from flashcards.cards where deck_id = ${id['A::x']})`)
+  const due = async (deck) => (await queue(db, deck)).main.filter((c) => c.kind === 'due').map((c) => c.id)
+  assert.equal((await due(id.A)).length, 9, 'no limit to begin with')
+  await reviewLimit(db, id.A, 3)
+  const kept = await due(id.A), q = await queue(db, id.A)
+  assert.equal(kept.length, 4, 'three reviews and the learning card')
+  assert.deepEqual([q.due_total, q.new_total, q.learning.length], [4, 4, 1])
+  const wait = (await db.query(`select count(*)::int n from flashcards.cards where state = 'review' and id <> all($1) and due_on < (select max(due_on) from flashcards.cards where state = 'review' and id = any($1))`, [kept])).rows[0].n
+  assert.equal(wait, 0, 'nothing older is left waiting')
+  assert.equal((await due(id['A::x'])).length, 3, 'also when the subdeck is opened alone')
+  const first = kept[0]
+  await review(db, first, '2026-12-24T08:59:00Z') // before 4am in New York: yesterday
+  assert.equal((await queue(db, id.A)).due_total, 4)
+  const request = await review(db, (await due(id.A))[0], '2026-12-24T15:00:00Z')
+  assert.equal((await queue(db, id.A)).due_total, 3)
+  await call(db, me, 'select flashcards.undo_answer($1)', [request])
+  assert.equal((await queue(db, id.A)).due_total, 4)
+  await reviewLimit(db, id.A, 0)
+  assert.deepEqual([(await queue(db, id.A)).due_total, (await queue(db, id.A)).new_total], [1, 4])
+  await reviewLimit(db, id.A, null)
+  assert.equal((await queue(db, id.A)).due_total, 8)
+  await assert.rejects(reviewLimit(db, id.A, -1), /below 0/)
+  await assert.rejects(reviewLimit(db, id.A, 5, other), /deck not found/)
+  await assert.rejects(reviewLimit(db, id.A, 5, null), /permission denied/)
+})
+
+test('with both kinds of limit in place, the queue and the deck list always agree', async () => {
+  const names = ['A', 'A::x', 'A::x::1', 'A::x::2', 'A::y', 'A b']
+  let seed = 11
+  const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n
+  for (let round = 0; round < 3; round++) {
+    const db = await openDb(), id = await fill(db, Object.fromEntries(names.map((n) => [n, 4 + rnd(9)])))
+    for (const n of names) await makeDue(db, id[n], rnd(8))
+    for (const c of (await queue(db, id.A)).main.filter((c) => c.kind === 'due').slice(0, rnd(5))) await review(db, c.id, '2026-12-24T15:00:00Z')
+    for (let k = 0; k < 6; k++) {
+      const limits = Object.fromEntries(names.map((n) => [n, rnd(3) ? rnd(9) : null]))
+      for (const n of names) { await reviewLimit(db, id[n], limits[n]); await limit(db, id[n], rnd(2) ? rnd(6) : null); await call(db, me, 'select flashcards.set_archived($1, $2)', [id[n], rnd(6) === 0]) }
+      const rows = await tree(db), home = Object.fromEntries((await db.query('select c.id, d.name from flashcards.cards c join flashcards.decks d on d.id = c.deck_id')).rows.map((r) => [r.id, r.name]))
+      for (const d of rows) {
+        const q = await queue(db, d.deck_id), due = q.main.filter((c) => c.kind === 'due')
+        assert.deepEqual([q.main.length - due.length, due.length], [d.new_count, d.due_count], `${d.name} ${JSON.stringify(limits)}`)
+        for (const e of rows) if (limits[e.name] !== null)
+          assert.ok(due.filter((c) => home[c.id] === e.name || home[c.id].startsWith(e.name + '::')).length <= Math.max(0, limits[e.name] - e.reviewed_today))
+      }
+    }
+  }
 })

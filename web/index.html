@@ -7,8 +7,16 @@
     <meta name="apple-mobile-web-app-title" content="Flashcards" />
     <meta name="robots" content="noindex" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#edf2f3" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0d1619" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#edf2f3" />
+    <script>
+      // The chosen colours, before anything is drawn. The rest is in src/theme.ts.
+      (function () {
+        var t
+        try { t = localStorage.getItem('flashcards-theme') } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        document.documentElement.dataset.theme = t
+      })()
+    </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <title>Flashcards</title>

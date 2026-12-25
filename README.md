@@ -119,12 +119,13 @@ R replays the audio; E edits; @ suspends.
 
 Scheduling follows Anki's FSRS, including its learning steps and card order. Two
 differences: Anki nudges due dates towards quieter days, while this picks a random
-day from the same range; and review limits aren't applied.
+day from the same range; and review limits set in Anki aren't carried over.
 
 **New deck** makes a deck, inside another if you like. **New card** writes a card with AI and saves it straight away, ahead of the deck's other new
 cards. **Manage decks** archives decks, which hides them and their subdecks until they
-are restored, and sets daily limits: the most new cards to start each day, deck by
-deck. A limit covers the deck's subdecks, and also holds when a subdeck is opened by
+are restored, and sets daily limits, deck by deck: the most new cards to start and the most due
+cards to review each day. Reviews over the limit wait, and the longest overdue come first;
+cards still being learned aren't held back. A limit covers the deck's subdecks, and also holds when a subdeck is opened by
 itself (Anki ignores the parent's limit there). Another Anki import keeps your limits,
 archived decks, and the names and places decks have in the app.
 
@@ -132,7 +133,7 @@ archived decks, and the names and places decks have in the app.
 its subdecks and cards. Deleting is permanent here, though reviews already done still count in
 the stats for all decks. Anki isn't touched, but later imports skip a deleted deck.
 
-**Stats** covers every review, including those imported from Anki: a heat map with a square
+**Stats**, the second tab at the bottom, covers every review, including those imported from Anki: a heat map with a square
 for each day, how much you remember, weak cards (missed on two or more days), daily goals, and
 what's coming. The forecast plays out each card's schedule with the FSRS formulas, adjusted to
 how much you've actually remembered in the last 90 days. It's an estimate.

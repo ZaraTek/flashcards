@@ -12,6 +12,7 @@ import { Review, Suspended } from './review'
 import { LEARN_AHEAD_MS } from './session'
 import { deckGroups, deckTree, listed, type DeckRow } from './study'
 import { Stats } from './stats'
+import { setTheme, theme, THEMES } from './theme'
 import './style.css'
 
 function Login() {
@@ -98,6 +99,15 @@ async function fetchDecks(): Promise<DeckRow[]> {
   return deckTree(counts.data.map((d: DeckRow) => ({ ...d, made_here: ids.has(d.deck_id) })))
 }
 
+function Appearance() {
+  const [now, setNow] = useState(theme)
+  return (
+    <fieldset class="theme"><legend>Appearance</legend><div class="pick">
+      {THEMES.map(([value, name]) => <label key={value}><input type="radio" name="theme" value={value} checked={now === value} onChange={() => { setTheme(value); setNow(value) }} />{name}</label>)}
+    </div></fieldset>
+  )
+}
+
 function Decks() {
   const [decks, setDecks] = useState<DeckRow[] | null>(null)
   const [error, setError] = useState('')
@@ -117,13 +127,22 @@ function Decks() {
       {!decks && !error && <p class="muted">Loading…</p>}
       {decks?.length === 0 && <p>No decks yet. Make one with New deck, or run the Anki import.</p>}
       {!!decks?.length && <DeckList decks={decks} />}
+      <Appearance />
       <footer class="foot">
-        {decks && <><a href="#stats">Stats</a><a href="#manage">Manage decks</a><a href="#suspended">Suspended</a><a href="#ai">AI settings</a></>}
+        {decks && <><a href="#manage">Manage decks</a><a href="#suspended">Suspended</a><a href="#ai">AI settings</a></>}
         <button class="quiet" onClick={() => db.auth.signOut({ scope: 'local' })}>Sign out</button>
       </footer>
     </main>
   )
 }
+
+/** The two main pages. The others open from these and have their own way back. */
+const Tabs = ({ page }: { page: 'reviews' | 'stats' }) => (
+  <nav class="tabs" aria-label="Main">
+    <a href="#" aria-current={page === 'reviews' ? 'page' : undefined}><Icon name="cards" />Reviews</a>
+    <a href="#stats" aria-current={page === 'stats' ? 'page' : undefined}><Icon name="stats" />Stats</a>
+  </nav>
+)
 
 function App() {
   const [session, setSession] = useState<Session | null | undefined>()
@@ -145,11 +164,11 @@ function App() {
   if (deck) return <Review key={page} deck={+deck[1]} onBack={home} />
   if (page === '#suspended') return <Suspended onBack={home} />
   if (page === '#manage') return <Manage load={fetchDecks} onBack={home} />
-  if (page === '#stats') return <Stats load={fetchDecks} onBack={home} />
+  if (page === '#stats') return <><Stats load={fetchDecks} /><Tabs page="stats" /></>
   if (page === '#ai') return <AiSettings onBack={home} />
   if (page === '#new-deck') return <NewDeck load={fetchDecks} onBack={home} />
   if (page === '#new-card') return <Add load={fetchDecks} onBack={home} />
-  return <Decks key={session.user.id} />
+  return <><Decks key={session.user.id} /><Tabs page="reviews" /></>
 }
 
 render(<App />, document.getElementById('app')!)

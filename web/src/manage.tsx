@@ -66,28 +66,37 @@ function Edit({ deck: d, decks, onDone, onCancel }: { deck: DeckRow; decks: Deck
   )
 }
 
-function Row({ deck: d, onArchive, onEdit, children }: { deck: DeckRow; onArchive: () => void; onEdit: () => void; children?: ComponentChildren }) {
-  const saved = useRef(d.new_limit! >= NO_LIMIT ? '' : String(d.new_limit))
-  const [status, setStatus] = useState('')
+function Limit({ deck: d, name, rpcName, value, onStatus }: { deck: DeckRow; name: string; rpcName: string; value: string; onStatus: (s: string) => void }) {
+  const saved = useRef(value)
   async function change(e: Event) {
     const input = e.currentTarget as HTMLInputElement, value = input.value.trim()
-    if (!input.checkValidity()) return setStatus(`Use a whole number from 0 to ${(NO_LIMIT - 1).toLocaleString()}`)
-    if (value === saved.current) return setStatus('')
-    setStatus('Saving…')
+    if (!input.checkValidity()) return onStatus(`Use a whole number from 0 to ${(NO_LIMIT - 1).toLocaleString()}`)
+    if (value === saved.current) return onStatus('')
+    onStatus('Saving…')
     try {
-      await save('set_new_limit', { p_deck: d.deck_id, p_limit: value === '' ? null : +value })
+      await save(rpcName, { p_deck: d.deck_id, p_limit: value === '' ? null : +value })
       saved.current = value
-      setStatus('Saved')
-    } catch (err) { setStatus(`Not saved: ${(err as Error).message}`) }
+      onStatus('Saved')
+    } catch (err) { onStatus(`Not saved: ${(err as Error).message}`) }
   }
+  return (
+    <label>{name}<input type="number" inputmode="numeric" min="0" max={NO_LIMIT - 1} step="1" placeholder="No limit" defaultValue={value}
+      aria-label={`${name} a day in ${d.label}`} onChange={change} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} /></label>
+  )
+}
+
+function Row({ deck: d, onArchive, onEdit, children }: { deck: DeckRow; onArchive: () => void; onEdit: () => void; children?: ComponentChildren }) {
+  const [status, setStatus] = useState('')
   return (
     <div class="line limit" style={{ marginLeft: `${Math.min(d.depth, 3) * 0.8}rem` }}>
       <span><span class="name">{d.label}</span>
         <span class="actions"><button class="quiet" aria-label={`Archive ${d.label}`} onClick={onArchive}>Archive</button>
           <button class="quiet" aria-label={`Edit ${d.label}`} aria-expanded={!!children} onClick={onEdit}>Edit</button>
-          <small role="status">{status || `${d.new_total.toLocaleString()} new`}</small></span></span>
-      <input type="number" inputmode="numeric" min="0" max={NO_LIMIT - 1} step="1" placeholder="No limit" defaultValue={saved.current}
-        aria-label={`New cards a day in ${d.label}`} onChange={change} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+          <small role="status">{status || `${d.new_total.toLocaleString()} new, ${d.due_total.toLocaleString()} due`}</small></span></span>
+      <div class="limits">
+        <Limit deck={d} name="New cards" rpcName="set_new_limit" value={d.new_limit! >= NO_LIMIT ? '' : String(d.new_limit)} onStatus={setStatus} />
+        <Limit deck={d} name="Reviews" rpcName="set_review_limit" value={d.review_limit == null ? '' : String(d.review_limit)} onStatus={setStatus} />
+      </div>
       {children}
     </div>
   )
@@ -102,14 +111,14 @@ export function Manage({ load, onBack }: { load: () => Promise<DeckRow[]>; onBac
   useEffect(() => run(refresh), [])
   const archive = (d: DeckRow, on: boolean) => run(async () => { await save('set_archived', { p_deck: d.deck_id, p_archived: on }); await refresh() })
   const close = async () => { await refresh(); setOpen(null) }
-  const old = decks?.some((d) => d.new_limit === undefined || d.goal === undefined)
+  const old = decks?.some((d) => d.new_limit === undefined || d.review_limit === undefined)
   const shown = decks?.filter(listed) ?? []
   // Only the deck that was archived is listed; its subdecks come back with it.
   const archived = decks?.filter((d) => d.archived && !decks.some((p) => p.archived && d.name.startsWith(p.name + '::'))) ?? []
   return (
     <main>
       <header class="bar"><button class="quiet" onClick={onBack}><Icon name="back" />Decks</button><h1>Manage decks</h1><span /></header>
-      <p class="muted">The number is the most new cards to start each day, subdecks included. Leave it blank for no limit. Archiving hides a deck and its subdecks. Edit renames, moves or deletes one.</p>
+      <p class="muted">Set the most new cards and reviews for each day, subdecks included. Leave a box blank for no limit. Reviews over the limit wait for another day, longest overdue first. Archiving hides a deck and its subdecks. Edit renames, moves or deletes one.</p>
       {error && <p class="error" role="alert">{error}</p>}
       {!decks && !error && <p class="muted">Loading…</p>}
       {old ? <p class="error" role="alert">Run database/update.sql in Supabase first, then reload this page.</p> : <>

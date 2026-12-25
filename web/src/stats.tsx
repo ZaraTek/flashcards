@@ -106,7 +106,7 @@ function Weak({ weak }: { weak: Data['weak'] }) {
     return () => { live = false }
   }, [weak])
   return (
-    <section class="chart"><h2>Weak cards</h2>
+    <details class="chart drop"><summary><h2>Weak cards</h2><small>{weak.length || 'None'}</small><Icon name="open" /></summary>
       {weak.length === 0 && <p class="muted">Nothing missed on more than one day in this time.</p>}
       {error && <p class="error" role="alert">{error}</p>}
       {weak.map((w) => {
@@ -116,7 +116,7 @@ function Weak({ weak }: { weak: Data['weak'] }) {
         return <details class="weak" key={w.card_id}><summary><span><span class="name">{plain(side.front.html) || plain(side.back.html) || '(no text)'}</span>
           <small>Missed on {w.missed} of {count(w.studied, 'day')} · {card.deck.split('::').at(-1)}</small></span><Icon name="open" /></summary><Html html={side.back.html} /></details>
       })}
-    </section>
+    </details>
   )
 }
 
@@ -159,6 +159,7 @@ function Plan({ data, deck, decks, today, onLimit }: { data: Data; deck: DeckRow
       {deck && left > 0 && perDay !== limit && <div class="buttons"><button type="button" disabled={status === 'Saving…'} onClick={() => { setStatus('Saving…'); onLimit(perDay).then(() => setStatus('Saved'), (e) => setStatus(`Not saved: ${(e as Error).message}`)) }}>Make {num(perDay)} the daily limit</button></div>}
       {status && <p role="status"><small>{status}</small></p>}
       {lower && <p><small>A lower limit on another deck above or inside this one still applies.</small></p>}
+      {(deck ? deck.review_limit != null : decks.some((d) => d.review_limit != null)) && <p><small>This is everything that will come due. Your daily review limit may spread it over more days.</small></p>}
       <p class="readout" role="status">{at ? <><strong>{count(at.review + at.fresh, 'review')}</strong> {longDate(at.day)}, {num(at.fresh)} of them on new cards</>
         : <><strong>Next 30 days</strong> estimate, after you finish what's due today</>}</p>
       <div class="columns" tabIndex={0} role="img" aria-label="Estimated reviews each day for the next 30 days. Use the arrow keys to read a day, or open the table below."
@@ -176,7 +177,7 @@ function Plan({ data, deck, decks, today, onLimit }: { data: Data; deck: DeckRow
   )
 }
 
-export function Stats({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack: () => void }) {
+export function Stats({ load }: { load: () => Promise<DeckRow[]> }) {
   const [deckId, setDeckId] = useState('')
   const [range, setRange] = useState<number>(30)
   const [shown, setShown] = useState<{ data: Data; decks: DeckRow[]; today: string; deckId: string; range: number } | null>(null)
@@ -209,7 +210,7 @@ export function Stats({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack
   const asked = total(slice, 'young') + total(slice, 'mature'), goal = s?.data.goal
   return (
     <main>
-      <header class="bar"><button class="quiet" onClick={onBack}><Icon name="back" />Decks</button><h1>Stats</h1><span /></header>
+      <header class="today"><h1>Stats</h1></header>
       <div class="pair filters">
         <label>Deck<select value={deckId} onChange={(e) => setDeckId(e.currentTarget.value)}><option value="">All decks</option>
           {decks.map((d) => <option key={d.deck_id} value={String(d.deck_id)}>{'\u2003'.repeat(d.depth)}{d.label}</option>)}</select></label>
