@@ -4,7 +4,8 @@
 import type { Card } from './session.ts'
 
 export type Side = { html: string; sounds: string[] }
-export type Face = { front: Side; back: Side; countdown: boolean }
+/** `sentences` are recordings on the back that wait for a button; `sounds` play by themselves. */
+export type Face = { front: Side; back: Side; sentences: string[]; countdown: boolean }
 
 const word = '<p class="word">{{Turkish Word}}{{#Etymology}} <small class="ety ety-{{Etymology}}">[{{Etymology}}.]</small>{{/Etymology}}</p>'
 const extras = (third: string) => `
@@ -54,7 +55,10 @@ export function face(card: Pick<Card, 'fields' | 'tags' | 'deck' | 'note_type' |
     Type: card.note_type, Card: card.template?.name ?? '' }
   const front = takeSounds(fill(design.front, values))
   const back = takeSounds(fill(design.back, { ...values, FrontSide: front.html }))
-  return { front, back, countdown: !!own && card.template_ord >= 2 }
+  const spoken = own ? takeSounds((card.fields['Audio 1'] ?? '') + (card.fields['Audio 2'] ?? '')).sounds : []
+  const sentences = back.sounds.filter((s) => spoken.includes(s))
+  back.sounds = back.sounds.filter((s) => !spoken.includes(s))
+  return { front, back, sentences, countdown: !!own && card.template_ord >= 2 }
 }
 
 /** For the edit form: line breaks as real lines, unless the field already mixes both. */

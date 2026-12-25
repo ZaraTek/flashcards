@@ -2,6 +2,7 @@ import { ThemeSwitch } from './theme'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { face } from './card'
 import { rpc, studyToday } from './db'
+import { count, date, longDate, num } from './format'
 import { Icon } from './icons'
 import { axisTop, forecast, shades, streak, type Ahead, type StatDay } from './plan'
 import { Html, plain } from './review'
@@ -14,10 +15,6 @@ type Data = {
   cards: { new: number; learning: number; young: number; mature: number; suspended: number }; ahead: Ahead[]
 }
 const RANGES = [[30, 'Last 30 days'], [90, 'Last 90 days'], [365, 'Last year']] as const
-const num = (n: number) => n.toLocaleString()
-const count = (n: number, one: string) => `${num(n)} ${n === 1 ? one : one + 's'}`
-const date = (day: string, o: Intl.DateTimeFormatOptions) => new Date(day + 'T00:00Z').toLocaleDateString(undefined, { timeZone: 'UTC', ...o })
-const longDate = (day: string) => date(day, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 const time = (seconds: number) => {
   const m = Math.round(seconds / 60)
   return m < 1 ? 'under a minute' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`

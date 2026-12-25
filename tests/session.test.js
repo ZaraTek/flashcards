@@ -126,12 +126,13 @@ test('card designs: fields, sections, sounds, and the Turkish deck', () => {
     template: { name: 'Card 1', front: '{{Front}}{{^Back}}none{{/Back}}', back: '{{FrontSide}}<hr>{{#Back}}{{Back}}{{/Back}}[sound:c.mp3]' } })
   assert.deepEqual(basic.front, { html: 'şey', sounds: ['a & b.mp3'] })
   assert.deepEqual(basic.back, { html: 'şey<hr>thing', sounds: ['c.mp3'] }) // the front's sound isn't repeated
+  assert.deepEqual(basic.sentences, [])
   const f = { 'Turkish Word': 'ay', Etymology: 'tr', IPA: 'aj', Meaning: 'moon', 'Part of Speech': 'n', 'First Exs': 'Bir.', 'First Tra': 'One.', 'Second Exs': 'İki.', 'Second Tra': 'Two.',
     Audio: '[sound:w.mp3]', 'Audio 1': '[sound:1.mp3]', 'Audio 2': '[sound:2.mp3]', Notes: '' }
   const turkish = (template_ord) => face({ ...base, note_type: 'Turkish Vocabulary', template_ord, fields: f, template: { name: '', front: '<script>x</script>', back: '' } })
   assert.match(turkish(0).front.html, /ay <small class="ety ety-tr">\[tr\.\]/)
-  assert.deepEqual([0, 1, 2, 3].map((n) => [turkish(n).front.sounds, turkish(n).back.sounds]),
-    [[[], ['w.mp3', '1.mp3', '2.mp3']], [[], ['w.mp3', '1.mp3', '2.mp3']], [['1.mp3', '2.mp3'], []], [[], ['1.mp3', '2.mp3']]])
+  assert.deepEqual([0, 1, 2, 3].map((n) => [turkish(n).front.sounds, turkish(n).back.sounds, turkish(n).sentences]), // sentences wait for their button, except as the question
+    [[[], ['w.mp3'], ['1.mp3', '2.mp3']], [[], ['w.mp3'], ['1.mp3', '2.mp3']], [['1.mp3', '2.mp3'], [], []], [[], [], ['1.mp3', '2.mp3']]])
   assert.doesNotMatch(turkish(1).front.html, /ay\b/) // the answer isn't given away
   assert.doesNotMatch(turkish(0).back.html, /Notes|\{\{|script/)
   assert.equal(toHtml(toText('a<br>b'), 'a<br>b'), 'a<br>b')

@@ -1,4 +1,4 @@
--- Daily limits and goals, deck changes, AI settings, quick add and stats. Run in the SQL Editor
+-- Daily limits and goals, deck changes, AI settings, quick add, stats and Browse. Run in the SQL Editor
 -- after review.sql, as is. Run it again whenever this file changes: that's safe.
 -- It only touches the "flashcards" schema, keeps every card and review, and changes
 -- nothing if it fails.
@@ -394,6 +394,322 @@ begin
       'ahead', (select coalesce(jsonb_agg(jsonb_build_array(greatest(coalesce(due_on - p_today, 0), 0), stability, difficulty,
           greatest(p_today - ((last_review_at at time zone cfg.timezone) - make_interval(hours => cfg.rollover_hour))::date, 0)) order by id), '[]')
         from mine where state <> 'new' and not suspended)));
+end $$;
+
+-- Browse: finding and looking at notes. A "word" here is one note with all its cards.
+
+-- A field as plain text: no formatting or sound names, and spaces tidied up.
+create or replace function flashcards.plain(t text) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select btrim(regexp_replace(replace(replace(replace(replace(replace(replace(
+    regexp_replace(regexp_replace(coalesce(t, ''), '<(br|/?div|/?p|/?li|/?tr|/?td|hr)\M[^>]*>|\[sound:[^]]*\]', ' ', 'gi'), '<[^>]*>', '', 'g'),
+    '&nbsp;', ' '), '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&'), '\s+', ' ', 'g'));
+$$;
+
+-- For comparing: small letters, with plain ones for the Turkish, so "sis" also finds "şiş".
+create or replace function flashcards.fold(t text) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select lower(translate(normalize(t, nfc), 'İIıŞşÇçĞğÖöÜüÂâÎîÛû', 'iiissccggoouuaaiiuu'));
+$$;
+
+-- What a word is called: its Turkish side if it has one, otherwise its first field.
+create or replace function flashcards.front_of(p_fields jsonb, p_names text[]) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select coalesce(nullif(flashcards.plain(p_fields ->> 'Turkish Word'), ''), flashcards.plain(p_fields ->> p_names[1]));
+$$;
+
+-- For spotting duplicates: ignores capitals and formatting but, unlike fold, not Turkish letters,
+-- since "ılık" and "ilik" are different words. A capital I is ı in Turkish and i elsewhere;
+-- a word with ı, ş or ğ in it is taken as Turkish whatever its card type.
+create or replace function flashcards.same_word(t text, p_turkish boolean) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select lower(translate(normalize(flashcards.plain(t), nfc), 'İI', case when p_turkish or t ~ '[ıİşŞğĞ]' then 'iı' else 'ii' end));
+$$;
+create or replace function flashcards.word_key(p_fields jsonb, p_names text[]) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select flashcards.same_word(flashcards.front_of(p_fields, p_names), p_fields ? 'Turkish Word' or p_names[1] ilike 'turkish%');
+$$;
+
+-- The cards a change would reach: those of the chosen words, and inside a deck only the ones there.
+create or replace function flashcards.chosen_cards(p_notes bigint[], p_deck bigint) returns setof flashcards.cards
+language sql stable security invoker set search_path = '' as $$
+  select c.* from flashcards.cards c join flashcards.decks d on d.id = c.deck_id
+  where c.note_id = any(p_notes) and (p_deck is null or exists (
+    select 1 from flashcards.decks r where r.id = p_deck and (d.name = r.name or starts_with(d.name, r.name || '::'))));
+$$;
+
+-- Words already in a deck or its subdecks with the same front as p_word, for the new-card
+-- warning. With p_note, checks that saved card instead, against the words added before it.
+create or replace function flashcards.find_duplicates(p_deck bigint, p_word text, p_style text, p_note bigint default null) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  with wanted as (select case when p_note is null then flashcards.same_word(p_word, p_style = 'turkish')
+    else (select flashcards.word_key(n.fields, t.field_names) from flashcards.notes n join flashcards.note_types t on t.id = n.note_type_id where n.id = p_note) end as key)
+  select coalesce(jsonb_agg(jsonb_build_object('note_id', n.id, 'front', left(flashcards.front_of(n.fields, t.field_names), 160)) order by n.id), '[]')
+  from flashcards.notes n join flashcards.note_types t on t.id = n.note_type_id, wanted
+  where (p_note is null or n.id < p_note) and wanted.key <> '' and flashcards.word_key(n.fields, t.field_names) = wanted.key
+    and exists (select 1 from flashcards.chosen_cards(array[n.id], p_deck));
+$$;
+
+-- One page of words. p_deck includes subdecks. p_tag '' means words without tags. Deck and
+-- state are about cards: a word is listed if at least one of its cards fits both, and what's
+-- said about it (decks, due date, misses) counts only the cards that fit. No p_sort means
+-- best match first when searching, otherwise newest. p_state 'duplicates' means words with the same
+-- front as another one in p_deck, or anywhere without a p_deck, listed side by side. p_ids adds the id of every match, for Select all.
+create or replace function flashcards.browse(p_today date, p_search text default '', p_deck bigint default null, p_tag text default null,
+  p_state text default null, p_sort text default null, p_limit integer default 100, p_offset integer default 0, p_ids boolean default false) returns jsonb
+language plpgsql stable security invoker set search_path = '' as $$
+declare
+  cfg flashcards.settings;
+  root text := (select name from flashcards.decks where id = p_deck);
+  inside bigint[];
+  weak bigint[];
+  twins bigint[];
+  term text := flashcards.fold(btrim(regexp_replace(coalesce(p_search, ''), '\s+', ' ', 'g')));
+  words text[] := array(select w from unnest(string_to_array(term, ' ')) w where w <> '');
+begin
+  if p_deck is not null and root is null then raise exception 'deck not found'; end if;
+  select * into cfg from flashcards.settings;
+  inside := array(select id from flashcards.decks where name = root or starts_with(name, root || '::'));
+  if p_state = 'weak' then -- as on the stats page: missed on two or more of the last 30 days
+    weak := array(select card_id from (
+      select r.card_id, ((r.reviewed_at at time zone cfg.timezone) - make_interval(hours => cfg.rollover_hour))::date as day
+      from flashcards.reviews r where r.rating = 1 and r.card_id is not null and r.reviewed_at > p_today - 32) m
+      where day > p_today - 30 group by card_id having count(distinct day) >= 2);
+  end if;
+  if p_state = 'duplicates' then
+    twins := array(select id from (
+      select k.id, count(*) over (partition by k.key) as n from (
+        select n.id, flashcards.word_key(n.fields, t.field_names) as key from flashcards.notes n join flashcards.note_types t on t.id = n.note_type_id
+        where exists (select 1 from flashcards.cards c where c.note_id = n.id and (p_deck is null or c.deck_id = any(inside)))) k
+      where k.key <> '') x where x.n > 1);
+  end if;
+  return (
+    with fits as materialized (
+      select c.note_id, count(*) as cards, array_agg(distinct c.deck_id) as decks, coalesce(sum(a.n), 0) as missed,
+        count(*) filter (where c.suspended) as suspended,
+        count(*) filter (where c.state = 'new' and not c.suspended) as new,
+        count(*) filter (where c.state in ('learning', 'relearning') and not c.suspended) as learning,
+        min(coalesce(c.due_on, ((c.due_at at time zone cfg.timezone) - make_interval(hours => cfg.rollover_hour))::date))
+          filter (where c.state <> 'new' and not c.suspended) as due
+      from flashcards.cards c left join (select r.card_id, count(*) as n from flashcards.reviews r where r.rating = 1 group by r.card_id) a on a.card_id = c.id
+      where (p_deck is null or c.deck_id = any(inside)) and case coalesce(p_state, '')
+        when '' then true
+        when 'new' then c.state = 'new' and not c.suspended
+        when 'learning' then c.state in ('learning', 'relearning') and not c.suspended
+        when 'due' then c.state = 'review' and c.due_on <= p_today and not c.suspended
+        when 'weak' then c.id = any(weak) and not c.suspended
+        when 'suspended' then c.suspended
+        when 'duplicates' then c.note_id = any(twins)
+        else false end
+      group by c.note_id),
+    found as materialized (
+      select f.*, n.tags, n.created_at, x.front, x.meaning, flashcards.fold(x.front) as sort_front, flashcards.fold(x.meaning) as sort_meaning,
+        case when p_state = 'duplicates' then flashcards.word_key(n.fields, t.field_names) end as twin
+      from fits f join flashcards.notes n on n.id = f.note_id join flashcards.note_types t on t.id = n.note_type_id
+      cross join lateral (select
+        flashcards.front_of(n.fields, t.field_names) as front,
+        flashcards.plain(coalesce(nullif(n.fields ->> 'Meaning', ''), nullif(n.fields ->> 'English', ''), nullif(n.fields ->> 'Definition', ''),
+          nullif(n.fields ->> 'Description', ''), n.fields ->> t.field_names[2])) as meaning) x
+      where (p_tag is null or case when p_tag = '' then n.tags = '{}' else p_tag = any(n.tags) end)
+        and (words = '{}' or (select bool_and(strpos(b.body, w) > 0) from unnest(words) w,
+          (select flashcards.fold(flashcards.plain(string_agg(v.value, ' '))) as body from jsonb_each_text(n.fields) v offset 0) b))),
+    ranked as (
+      select *, row_number() over (order by
+        case when p_sort is null and term <> '' then case
+          when sort_front = term then 0 when sort_meaning = term then 1 when starts_with(sort_front, term) then 2
+          when strpos(sort_front, term) > 0 then 3 when strpos(sort_meaning, term) > 0 then 4 else 5 end end,
+        case when p_sort is null then twin end collate "C",
+        case when p_sort = 'name' then sort_front collate "C" end,
+        case when p_sort = 'due' then due end,
+        case when p_sort = 'missed' then missed end desc nulls last,
+        created_at desc, note_id desc) as n
+      from found)
+    select jsonb_build_object('total', (select count(*) from found), 'cards', (select coalesce(sum(cards), 0) from found),
+      'rows', (select coalesce(jsonb_agg(jsonb_build_object('note_id', note_id, 'front', left(front, 160), 'meaning', left(meaning, 160), 'tags', tags,
+        'cards', cards, 'decks', decks, 'missed', missed, 'suspended', suspended, 'new', new, 'learning', learning, 'due', due) order by n), '[]')
+        from ranked where n > p_offset and n <= p_offset + p_limit))
+      || case when p_ids then jsonb_build_object('ids', (select coalesce(jsonb_agg(note_id), '[]') from found)) else '{}' end);
+end $$;
+
+-- One word: its cards, ready to show, and what was answered when.
+create or replace function flashcards.word(p_note bigint) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  select jsonb_build_object('note_id', n.id, 'tags', n.tags, 'created_at', n.created_at,
+    'cards', flashcards.review_cards(array(select id from flashcards.cards where note_id = n.id)),
+    'reviews', (select coalesce(jsonb_agg(jsonb_build_object('card_id', r.card_id, 'at', r.reviewed_at, 'rating', r.rating,
+        'interval', r.interval, 'seconds', round(r.duration_ms / 1000.0)) order by r.reviewed_at desc, r.id desc), '[]')
+      from flashcards.reviews r join flashcards.cards c on c.id = r.card_id where c.note_id = n.id))
+  from flashcards.notes n where n.id = p_note;
+$$;
+
+create or replace function flashcards.tag_list() returns table (tag text, words bigint)
+language sql stable security invoker set search_path = '' as $$
+  select t, count(*) from flashcards.notes n, unnest(n.tags) t group by t order by t;
+$$;
+
+-- As in Anki, a tag is one word. Repeats and blanks are dropped.
+create or replace function flashcards.set_tags(p_note bigint, p_tags text[]) returns text[]
+language plpgsql security invoker set search_path = '' as $$
+declare kept text[];
+begin
+  if exists (select 1 from unnest(p_tags) t where btrim(t) ~ '\s') then raise exception 'A tag can''t contain a space'; end if;
+  kept := array(select t from (select btrim(t) as t, min(o) as o from unnest(p_tags) with ordinality u(t, o) where btrim(t) <> '' group by 1) x order by o);
+  update flashcards.notes set tags = kept where id = p_note;
+  if not found then raise exception 'word not found'; end if;
+  return kept;
+end $$;
+
+-- Changing many words at once. Only the latest change can be undone, so only that is kept:
+-- each row as it was, and as the change left it.
+create table if not exists flashcards.last_change (
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  request_id uuid not null,
+  kind text not null check (kind in ('card', 'note')),
+  row_id bigint not null,
+  before jsonb not null,
+  after jsonb not null,
+  primary key (user_id, kind, row_id)
+);
+alter table flashcards.last_change enable row level security;
+drop policy if exists owner_only on flashcards.last_change;
+create policy owner_only on flashcards.last_change for all to authenticated
+  using (user_id = (select auth.uid()) and exists (select 1 from flashcards.settings))
+  with check (user_id = (select auth.uid()) and exists (select 1 from flashcards.settings));
+revoke all on flashcards.last_change from anon, authenticated;
+grant select, insert, delete on flashcards.last_change to authenticated;
+
+-- What to say before changing anything.
+create or replace function flashcards.count_chosen(p_notes bigint[], p_deck bigint default null) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  select jsonb_build_object('words', (select count(*) from flashcards.notes where id = any(p_notes)),
+    'everywhere', (select count(*) from flashcards.cards where note_id = any(p_notes)),
+    'cards', count(*), 'suspended', count(*) filter (where suspended), 'studied', count(*) filter (where state <> 'new'))
+  from flashcards.chosen_cards(p_notes, p_deck);
+$$;
+
+-- The part of a card that a change can touch.
+create or replace function flashcards.card_part(c flashcards.cards) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  select to_jsonb(c) - '{id,user_id,note_id,template_ord,anki_id,new_position}'::text[];
+$$;
+
+-- p_action: move (p_value is a deck's id), suspend, unsuspend, reset, due (a date), tag or
+-- untag (tags with spaces between). Returns how many cards, or words for tags, really changed.
+-- Tags belong to the word, so they ignore p_deck. New cards have no due date and are left out.
+create or replace function flashcards.change_words(p_request uuid, p_action text, p_notes bigint[], p_deck bigint default null, p_value text default null)
+returns bigint language plpgsql security invoker set search_path = '' set statement_timeout = '60s' as $$
+declare
+  target bigint;
+  day date;
+  given text[];
+  n bigint := (select count(*) from flashcards.last_change where request_id = p_request);
+begin
+  if n > 0 then return n; end if; -- the same request again, after its answer got lost
+  if p_action = 'move' then
+    select id into target from flashcards.decks where id = p_value::bigint;
+    if target is null then raise exception 'deck not found'; end if;
+  elsif p_action = 'due' then day := p_value::date;
+    if day is null then raise exception 'Choose a date'; end if;
+  elsif p_action in ('tag', 'untag') then
+    given := array(select t from (select t, min(o) as o from regexp_split_to_table(coalesce(p_value, ''), '[\s,]+') with ordinality u(t, o) where t <> '' group by t) x order by o);
+    if given = '{}' then raise exception 'Type a tag'; end if;
+  elsif p_action not in ('suspend', 'unsuspend', 'reset') then raise exception 'unknown action';
+  end if;
+  delete from flashcards.last_change where user_id = auth.uid();
+
+  if given is not null then
+    with old as (
+      select id, tags, case p_action when 'tag' then tags || array(select t from unnest(given) with ordinality u(t, o) where t <> all(tags) order by o)
+        else array(select t from unnest(tags) with ordinality u(t, o) where t <> all(given) order by o) end as new
+      from flashcards.notes where id = any(p_notes) for update),
+    done as (update flashcards.notes x set tags = old.new from old where x.id = old.id and x.tags <> old.new returning x.id, old.tags as was, x.tags)
+    insert into flashcards.last_change (request_id, kind, row_id, before, after)
+    select p_request, 'note', id, to_jsonb(was), to_jsonb(tags) from done;
+  else
+    with old as (
+      select c.id, flashcards.card_part(c) as part from flashcards.cards c
+      where c.id = any(array(select id from flashcards.chosen_cards(p_notes, p_deck))) and case p_action
+        when 'move' then c.deck_id <> target when 'suspend' then not c.suspended when 'unsuspend' then c.suspended
+        when 'reset' then c.state <> 'new' else c.state <> 'new' and (c.due_at is not null or c.due_on is distinct from day) end
+      for update),
+    done as (
+      update flashcards.cards c set
+        deck_id = case when p_action = 'move' then target else c.deck_id end,
+        suspended = case p_action when 'suspend' then true when 'unsuspend' then false else c.suspended end,
+        due_on = case p_action when 'due' then day when 'reset' then null else c.due_on end,
+        due_at = case when p_action in ('due', 'reset') then null else c.due_at end,
+        state = case when p_action = 'reset' then 'new' else c.state end,
+        interval_days = case when p_action = 'reset' then 0 else c.interval_days end,
+        steps_left = case when p_action = 'reset' then 0 else c.steps_left end,
+        stability = case when p_action = 'reset' then null else c.stability end,
+        difficulty = case when p_action = 'reset' then null else c.difficulty end,
+        last_review_at = case when p_action = 'reset' then null else c.last_review_at end,
+        reps = case when p_action = 'reset' then 0 else c.reps end,
+        lapses = case when p_action = 'reset' then 0 else c.lapses end
+      from old where c.id = old.id returning c.id, old.part, flashcards.card_part(c) as new)
+    insert into flashcards.last_change (request_id, kind, row_id, before, after)
+    select p_request, 'card', id, part, new from done;
+  end if;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Renames a tag on every word that has it. Renaming to a tag that's already in use merges the
+-- two, and no p_to removes the tag. Returns how many words changed; undo_change puts them back.
+create or replace function flashcards.change_tag(p_request uuid, p_from text, p_to text default null) returns bigint
+language plpgsql security invoker set search_path = '' set statement_timeout = '60s' as $$
+declare
+  name text := btrim(p_to);
+  n bigint := (select count(*) from flashcards.last_change where request_id = p_request);
+begin
+  if n > 0 then return n; end if; -- the same request again, after its answer got lost
+  if name = '' then raise exception 'Type a tag'; end if;
+  if name ~ '[\s,]' then raise exception 'A tag can''t contain a space or comma'; end if;
+  delete from flashcards.last_change where user_id = auth.uid();
+  with old as (
+    select id, tags, array(select t from (select case when t = p_from then name else t end as t, min(o) as o
+      from unnest(tags) with ordinality u(t, o) group by 1) x where t is not null order by o) as new
+    from flashcards.notes where p_from = any(tags) for update),
+  done as (update flashcards.notes x set tags = old.new from old where x.id = old.id and x.tags <> old.new returning x.id, old.tags as was, x.tags)
+  insert into flashcards.last_change (request_id, kind, row_id, before, after)
+  select p_request, 'note', id, to_jsonb(was), to_jsonb(tags) from done;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Puts back what the latest change did, except where something has changed again since, such as
+-- a card that was studied. Returns how many were put back and how many were left alone.
+create or replace function flashcards.undo_change(p_request uuid) returns jsonb
+language plpgsql security invoker set search_path = '' set statement_timeout = '60s' as $$
+declare
+  total bigint := (select count(*) from flashcards.last_change where request_id = p_request);
+  cards bigint;
+  notes bigint;
+begin
+  if total = 0 then raise exception 'There''s nothing left to undo'; end if;
+  update flashcards.cards c set deck_id = b.deck_id, suspended = b.suspended, state = b.state, due_at = b.due_at, due_on = b.due_on,
+    interval_days = b.interval_days, steps_left = b.steps_left, stability = b.stability, difficulty = b.difficulty,
+    last_review_at = b.last_review_at, reps = b.reps, lapses = b.lapses
+  from flashcards.last_change l, jsonb_populate_record(null::flashcards.cards, l.before) b
+  where l.request_id = p_request and l.kind = 'card' and c.id = l.row_id and flashcards.card_part(c) = l.after
+    and exists (select 1 from flashcards.decks d where d.id = b.deck_id);
+  get diagnostics cards = row_count;
+  update flashcards.notes n set tags = array(select jsonb_array_elements_text(l.before)) from flashcards.last_change l
+  where l.request_id = p_request and l.kind = 'note' and n.id = l.row_id and to_jsonb(n.tags) = l.after;
+  get diagnostics notes = row_count;
+  delete from flashcards.last_change where request_id = p_request;
+  return jsonb_build_object('restored', cards + notes, 'skipped', total - cards - notes);
+end $$;
+
+-- Deletes whole words for good, with their cards in every deck. As with delete_deck, past
+-- answers stay in the history, and p_cards is the number the person agreed to.
+create or replace function flashcards.delete_words(p_notes bigint[], p_cards bigint) returns void
+language plpgsql security invoker set search_path = '' set statement_timeout = '60s' as $$
+declare gone bigint[] := array(select id from flashcards.cards where note_id = any(p_notes));
+begin
+  if cardinality(gone) is distinct from p_cards::int then raise exception 'These words have changed since you chose them. Check again'; end if;
+  update flashcards.reviews set card_id = null where card_id = any(gone);
+  delete from flashcards.notes where id = any(p_notes);
 end $$;
 
 revoke execute on all functions in schema flashcards from public;

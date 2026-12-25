@@ -110,30 +110,56 @@ the daily backup off. The AI key isn't in the backups.
 
 ## Reviewing
 
-Tap a deck to study it and its subdecks. **More** has Edit and Suspend; suspended
-cards are listed at the bottom of the deck list. Undo covers answers, edits and
+Tap a deck to study it and its subdecks. **More** has Edit and Suspend; to see
+suspended cards, choose Suspended in Browse. Undo covers answers, edits and
 suspending, until you leave the deck.
 
+Turning a card plays the word but not its example sentences: **Play sentence** does that. Listening cards still
+start with theirs, since it's the question.
+
 On a keyboard: Space shows the answer, then means Good; 1-4 rate; U or Cmd+Z undoes;
-R replays the audio; E edits; @ suspends.
+R replays the audio; S plays the sentence; E edits; @ suspends.
 
 Scheduling follows Anki's FSRS, including its learning steps and card order. Two
 differences: Anki nudges due dates towards quieter days, while this picks a random
 day from the same range; and review limits set in Anki aren't carried over.
 
 **New deck** makes a deck, inside another if you like. **New card** writes a card with AI and saves it straight away, ahead of the deck's other new
-cards. **Manage decks** archives decks, which hides them and their subdecks until they
-are restored, and sets daily limits, deck by deck: the most new cards to start and the most due
-cards to review each day. Reviews over the limit wait, and the longest overdue come first;
-cards still being learned aren't held back. A limit covers the deck's subdecks, and also holds when a subdeck is opened by
-itself (Anki ignores the parent's limit there). Another Anki import keeps your limits,
-archived decks, and the names and places decks have in the app.
+cards.
+If the word is already in that deck or its subdecks, it asks first: **Open it** or **Add anyway**. A word typed in
+English for a Turkish card can only be checked once the card is written, so that one is saved and then
+flagged, with **Remove** beside it.
 
-**Edit**, under Manage decks, renames a deck, moves it inside another, or deletes it with
-its subdecks and cards. Deleting is permanent here, though reviews already done still count in
-the stats for all decks. Anki isn't touched, but later imports skip a deleted deck.
+**Browse**, the second tab at the bottom, finds any word by its text, deck, tag or state (new, due,
+learning, weak or suspended). Searching ignores capitals and formatting, and plain letters find Turkish
+ones, so "dusuk" finds "düşük". Open a word to change its text and tags, or to see each of its cards
+and past answers, and to suspend a card or bring it back.
 
-**Stats**, the second tab at the bottom, covers every review, including those imported from Anki: a heat map with a square
+**Select** picks several words, or all that match, to move, tag, suspend, reset to new, give a due date
+or delete. Inside a deck, only the cards in that deck change; elsewhere, all of a word's cards do.
+Tags and deleting always concern the whole word. The latest change can be undone, except for cards
+studied or changed since. Deleting can't be undone, but past reviews stay in the stats.
+
+The **Duplicates** filter lists words that appear more than once, side by side: within the deck you're
+in, or anywhere from All words. Capitals and formatting don't count as different, but Turkish letters do.
+
+**Tags**, in Browse, renames a tag on every word, merges it into another by giving it that one's name,
+or removes it everywhere. Each can be undone.
+
+Open a deck in Browse and tap **Settings** to change it:
+- **Daily limits:** the most new cards to start and the most due cards to review each day. Reviews
+  over the limit wait, and the longest overdue come first; cards still being learned aren't held
+  back. A limit covers the deck's subdecks, and also holds when a subdeck is opened by itself
+  (Anki ignores the parent's limit there).
+- **Name and place:** rename the deck or move it inside another. Its subdecks go with it.
+- **Archive:** hides the deck and its subdecks until you restore it. Archived decks are listed at
+  the bottom of Browse.
+- **Delete:** removes the deck, its subdecks and their cards for good. Reviews already done still
+  count in the stats for all decks.
+
+Another Anki import would keep all of this, and skip deleted decks.
+
+**Stats**, the last tab, covers every review, including those imported from Anki: a heat map with a square
 for each day, how much you remember, weak cards (missed on two or more days), daily goals, and
 what's coming. The forecast plays out each card's schedule with the FSRS formulas, adjusted to
 how much you've actually remembered in the last 90 days. It's an estimate.

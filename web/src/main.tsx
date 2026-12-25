@@ -5,10 +5,12 @@ import { db, studyToday } from './db'
 import { Icon } from './icons'
 import { Add } from './add'
 import { AiSettings } from './ai'
-import { decksSaved, Manage } from './manage'
+import { Browse } from './browse'
+import { decksSaved } from './deck-settings'
+import { DeckList } from './decks'
 import { unlockAudio } from './media'
 import { NewDeck } from './new-deck'
-import { Review, Suspended } from './review'
+import { Review } from './review'
 import { LEARN_AHEAD_MS } from './session'
 import { deckGroups, deckTree, listed, type DeckRow } from './study'
 import { Stats } from './stats'
@@ -55,37 +57,6 @@ function Waiting({ deck: d }: { deck: DeckRow }) {
   )
 }
 
-const DeckLink = ({ deck }: { deck: DeckRow }) => (
-  <a href={`#deck/${deck.deck_id}`} onClick={unlockAudio}><span class="name">{deck.label}</span><Waiting deck={deck} /></a>
-)
-
-const OPEN_KEY = 'flashcards-open-decks'
-function savedOpen(): number[] {
-  try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') } catch { return [] }
-}
-
-function DeckList({ decks }: { decks: DeckRow[] }) {
-  const [open, setOpen] = useState(savedOpen)
-  function toggle(id: number) {
-    const next = open.includes(id) ? open.filter((x) => x !== id) : [...open, id]
-    setOpen(next)
-    try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)) } catch { /* only a convenience */ }
-  }
-  return (
-    <ul class="decks">
-      {deckGroups(decks).map(([top, ...subs]) => (
-        <li class="deck" key={top.deck_id}>
-          <DeckLink deck={top} />
-          {subs.length > 0 && <button class="fold" aria-expanded={open.includes(top.deck_id)} aria-label={`Subdecks of ${top.label}`} onClick={() => toggle(top.deck_id)}>
-            {subs.length} {subs.length === 1 ? 'subdeck' : 'subdecks'}<Icon name="open" /></button>}
-          {open.includes(top.deck_id) && <ul>{subs.map((d) => (
-            <li key={d.deck_id} class={d.depth - top.depth > 1 ? 'deep' : ''} style={{ '--in': d.depth - top.depth - 1 }}><DeckLink deck={d} /></li>))}</ul>}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 async function fetchDecks(): Promise<DeckRow[]> {
   await decksSaved()
   const counts = await db.rpc('deck_counts', {
@@ -118,19 +89,20 @@ function Decks() {
       {error && <p class="error" role="alert">{error} <button class="quiet" onClick={load}>Try again</button></p>}
       {!decks && !error && <p class="muted">Loading…</p>}
       {decks?.length === 0 && <p>No decks yet. Make one with New deck, or run the Anki import.</p>}
-      {!!decks?.length && <DeckList decks={decks} />}
+      {!!decks?.length && <DeckList decks={decks} href={(d) => `#deck/${d.deck_id}`} info={(d) => <Waiting deck={d} />} onOpen={unlockAudio} />}
       <footer class="foot">
-        {decks && <><a href="#manage">Manage decks</a><a href="#suspended">Suspended</a><a href="#ai">AI settings</a></>}
+        <a href="#ai">AI settings</a>
         <button class="quiet" onClick={() => db.auth.signOut({ scope: 'local' })}>Sign out</button>
       </footer>
     </main>
   )
 }
 
-/** The two main pages. The others open from these and have their own way back. */
-const Tabs = ({ page }: { page: 'reviews' | 'stats' }) => (
+/** The main pages. The others open from these and have their own way back. */
+const Tabs = ({ page }: { page: 'reviews' | 'browse' | 'stats' }) => (
   <nav class="tabs" aria-label="Main">
     <a href="#" aria-current={page === 'reviews' ? 'page' : undefined}><Icon name="cards" />Reviews</a>
+    <a href="#browse" aria-current={page === 'browse' ? 'page' : undefined}><Icon name="search" />Browse</a>
     <a href="#stats" aria-current={page === 'stats' ? 'page' : undefined}><Icon name="stats" />Stats</a>
   </nav>
 )
@@ -153,8 +125,8 @@ function App() {
   if (!session) return <Login />
   const deck = /^#deck\/(\d+)$/.exec(page)
   if (deck) return <Review key={page} deck={+deck[1]} onBack={home} />
-  if (page === '#suspended') return <Suspended onBack={home} />
-  if (page === '#manage') return <Manage load={fetchDecks} onBack={home} />
+  const browse = /^#browse(?:\/(all|tags|\d+)(?:\/(\d+))?)?$/.exec(page)
+  if (browse) return <><Browse load={fetchDecks} place={browse[1] ?? ''} note={+browse[2] || null} /><Tabs page="browse" /></>
   if (page === '#stats') return <><Stats load={fetchDecks} /><Tabs page="stats" /></>
   if (page === '#ai') return <AiSettings onBack={home} />
   if (page === '#new-deck') return <NewDeck load={fetchDecks} onBack={home} />

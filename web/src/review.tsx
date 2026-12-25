@@ -56,7 +56,7 @@ function Countdown() {
   return <p class="ask" aria-hidden="true">0:0{left}</p>
 }
 
-function Editor({ card, onSave, onCancel }: { card: Card; onSave: (f: Record<string, string>) => void; onCancel: () => void }) {
+export function Editor({ card, onSave, onCancel }: { card: Card; onSave: (f: Record<string, string>) => void; onCancel: () => void }) {
   function submit(e: SubmitEvent) {
     e.preventDefault()
     const form = new FormData(e.currentTarget as HTMLFormElement), fields = { ...card.fields }
@@ -67,7 +67,7 @@ function Editor({ card, onSave, onCancel }: { card: Card; onSave: (f: Record<str
     onSave(fields)
   }
   return (
-    <form class="editor" onSubmit={submit}>
+    <form class="editor" onSubmit={submit} onInput={(e) => { e.currentTarget.dataset.changed = '' }}>
       {card.field_names.map((name) => {
         const text = toText(card.fields[name] ?? '')
         return <label key={name}>{name}<textarea name={name} rows={Math.min(8, Math.max(1, text.split('\n').length, Math.ceil(text.length / 38)))}>{text}</textarea></label>
@@ -110,16 +110,16 @@ export function Review({ deck, onBack }: { deck: number; onBack: () => void }) {
   const shown = !!showing && turned === showing
   useEffect(() => { setMenu(false); setEditing(false); started.current = Date.now() }, [showing])
 
-  async function play(side: Side) { setAudioNote(''); setAudioNote((await playAll(side.sounds)) ?? '') }
+  async function play(sounds: string[]) { setAudioNote(''); setAudioNote((await playAll(sounds)) ?? '') }
   useEffect(() => {
     if (!sides) return stopAudio()
-    prepare([...sides.front.sounds, ...sides.back.sounds])
-    play(sides.front)
+    prepare([...sides.front.sounds, ...sides.back.sounds, ...sides.sentences])
+    play(sides.front.sounds)
   }, [showing])
   // Get upcoming audio ready while this card is being read.
   const ahead = session?.peek().map((c) => c.id).join()
   useEffect(() => {
-    if (session) prepare(session.peek().slice(0, 4).flatMap((c) => { const f = face(c); return [...f.front.sounds, ...f.back.sounds] }))
+    if (session) prepare(session.peek().slice(0, 4).flatMap((c) => { const f = face(c); return [...f.front.sounds, ...f.back.sounds, ...f.sentences] }))
   }, [ahead])
 
   // When only waiting cards are left, look again as soon as the next one is close.
@@ -135,13 +135,14 @@ export function Review({ deck, onBack }: { deck: number; onBack: () => void }) {
   }, [session])
 
   const attempt = (f: () => Promise<void> | void) => Promise.resolve().then(f).catch((e) => setError((e as Error).message))
-  function show() { if (sides && !shown) { setTurned(showing); play(sides.back) } }
+  function show() { if (sides && !shown) { setTurned(showing); play(sides.back.sounds) } }
   function rate(r: Rating) {
     if (!shown || !session || session.failed) return
     stopAudio()
     attempt(() => session.answer(r, Date.now() - started.current))
   }
-  const replay = () => { if (sides) play(shown && sides.back.sounds.length ? { html: '', sounds: [...sides.front.sounds, ...sides.back.sounds] } : sides.front) }
+  const replay = () => { if (sides) play([...sides.front.sounds, ...(shown ? sides.back.sounds : [])]) }
+  const sentence = () => { if (shown && sides?.sentences.length) play(sides.sentences) }
   const undo = () => { stopAudio(); setMenu(false); setError(''); session?.undo() }
   const suspend = () => { stopAudio(); setMenu(false); attempt(() => session?.suspend()) }
 
@@ -152,7 +153,7 @@ export function Review({ deck, onBack }: { deck: number; onBack: () => void }) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
       const act = e.key === ' ' || e.key === 'Enter' ? () => (shown ? rate(3) : show())
         : '1234'.includes(e.key) ? () => rate(+e.key as Rating)
-        : ({ r: replay, u: undo, e: () => card && setEditing(true), '@': suspend } as Record<string, () => void>)[e.key]
+        : ({ r: replay, s: sentence, u: undo, e: () => card && setEditing(true), '@': suspend } as Record<string, () => void>)[e.key]
       if (act) { e.preventDefault(); act() }
     }
     addEventListener('keydown', key)
@@ -187,6 +188,7 @@ export function Review({ deck, onBack }: { deck: number; onBack: () => void }) {
         <footer>
           <div class="row tools">
             {hasSound && <button class="quiet" onClick={replay}><Icon name="sound" />Replay</button>}
+            {shown && !menu && sides!.sentences.length > 0 && <button class="quiet" onClick={sentence}><Icon name="sound" />Play sentence</button>}
             {menu ? <><button class="quiet" onClick={() => setEditing(true)}><Icon name="edit" />Edit</button><button class="quiet" onClick={suspend}><Icon name="pause" />Suspend</button><button class="quiet" aria-label="Close" onClick={() => setMenu(false)}><Icon name="close" /></button></>
               : <button class="quiet" onClick={() => setMenu(true)}><Icon name="more" />More</button>}
           </div>
@@ -201,23 +203,3 @@ export function Review({ deck, onBack }: { deck: number; onBack: () => void }) {
 
 /** A card's side as a short line of text. */
 export const plain = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent!.trim().slice(0, 120)
-
-export function Suspended({ onBack }: { onBack: () => void }) {
-  const [cards, setCards] = useState<Card[] | null>(null)
-  const [error, setError] = useState('')
-  const run = (f: () => Promise<void>) => { setError(''); f().catch((e) => setError((e as Error).message)) }
-  const load = async () => setCards(await rpc<Card[]>('suspended_cards'))
-  useEffect(() => run(load), [])
-  return (
-    <main>
-      <header class="bar"><button class="quiet" onClick={onBack}><Icon name="back" />Decks</button><h1>Suspended</h1><span /></header>
-      {error && <p class="error" role="alert">{error}</p>}
-      {!cards && !error && <p class="muted">Loading…</p>}
-      {cards?.length === 0 && <p class="muted">No suspended cards.</p>}
-      {cards?.map((c) => (
-        <div class="row line" key={c.id}><span>{plain(face(c).front.html) || '(no text)'}<br /><small>{c.deck.split('::').at(-1)}</small></span>
-          <button class="quiet" onClick={() => run(async () => { await rpc('set_suspended', { p_card: c.id, p_suspended: false }); await load() })}>Unsuspend</button></div>
-      ))}
-    </main>
-  )
-}
