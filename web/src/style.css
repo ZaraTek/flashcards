@@ -15,7 +15,9 @@
   --accent: #6cc8d2; --on-accent: #06272c; --tint: #1d3a41;
   --new: #95b6fb; --learn: #f59a8b; --due: #7dd3a0; --shadow: none;
 }
-* { box-sizing: border-box; }
+/* Everything still scrolls, without showing a bar. The second rule is for older Safari. */
+* { box-sizing: border-box; scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
 body { margin: 0; }
 main { max-width: 40rem; margin: auto; padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
 h1 { font: 600 2rem/1.15 var(--serif); margin: 0; text-wrap: balance; }
