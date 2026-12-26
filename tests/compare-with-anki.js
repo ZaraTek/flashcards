@@ -6,7 +6,7 @@ import { outcomes } from '../web/src/schedule.ts'
 
 const balanced = process.argv.includes('--balanced')
 const set = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, rollover_hour: 4, desired_retention: 0.85,
-  fsrs_params: null, learning_steps_min: [1, 10], relearning_steps_min: [10], max_interval_days: 36500 }
+  fsrs_params: null, learning_steps_min: [1, 10], relearning_steps_min: [10], max_interval_days: 36500, often_missed: Infinity }
 const close = (a, b, rel) => a === b || Math.abs(a - b) <= Math.max(0.002, rel * Math.abs(b))
 const wrong = {}, seen = {}
 let cards = 0, long = 0

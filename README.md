@@ -120,8 +120,9 @@ start with theirs, since it's the question.
 On a keyboard: Space shows the answer, then means Good; 1-4 rate; U or Cmd+Z undoes;
 R replays the audio; S plays the sentence; E edits; @ suspends.
 
-Scheduling follows Anki's FSRS, including its learning steps and card order. Two
-differences: Anki nudges due dates towards quieter days, while this picks a random
+Scheduling follows Anki's FSRS, including its learning steps and card order. Three
+differences: a word missed four or more times since it was learned needs a second Good, 10 minutes after the
+first, before it waits a day or more; Anki nudges due dates towards quieter days, while this picks a random
 day from the same range; and review limits set in Anki aren't carried over.
 
 **New deck** makes a deck, inside another if you like. **New card** writes a card with AI and saves it straight away, ahead of the deck's other new

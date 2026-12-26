@@ -14,12 +14,15 @@ export type CardState = {
 export type Settings = {
   timezone: string; rollover_hour: number; desired_retention: number; fsrs_params: number[] | null
   learning_steps_min: number[]; relearning_steps_min: number[]; max_interval_days: number
+  often_missed?: number // for comparing with Anki, which has no such rule
 }
 export type Outcome = {
   card: CardState
   /** Anki's log format: days, or negative seconds. */
   interval: number; last_interval: number; kind: 0 | 1 | 2
 }
+/** Learned words missed this many times need one more Good, a step later, before they wait a day or more. */
+export const OFTEN_MISSED = 4
 export type Memory = { s: number; d: number }
 
 export const DEFAULTS = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
@@ -79,6 +82,9 @@ export function outcomes(card: CardState, set: Settings, now: Date, fuzz: number
 
   const relearn = card.state === 'review' || card.state === 'relearning'
   const steps = (relearn ? set.relearning_steps_min : set.learning_steps_min).map((m) => m * 60)
+  // Pressing Again on a review is itself a miss.
+  const misses = card.lapses + (card.state === 'review' ? 1 : 0)
+  if (relearn && steps.length && misses >= (set.often_missed ?? OFTEN_MISSED)) steps.push(steps.at(-1)!)
   const left = card.state === 'new' || card.state === 'review' ? steps.length : clamp(card.steps_left, 1, steps.length || 1)
   const at = Math.max(0, steps.length - left)
   const kind = card.state === 'review' ? 1 : card.state === 'relearning' ? 2 : 0

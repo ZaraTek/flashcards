@@ -112,6 +112,25 @@ test('it fetches more when the loaded part runs out, and starts over on a new st
   assert.equal(s.current.id, 4)
 })
 
+test('a word missed often needs a second Good, 10 minutes after the first', () => {
+  const at = (min) => new Date(Date.parse('2026-12-24T12:00:00Z') + min * 60000)
+  const go = (card, rating, min) => outcomes(card, settings, at(min), 0)[rating]
+  const third = go({ ...known, lapses: 2 }, 1, 0)
+  assert.equal(third.interval, -600)
+  assert.ok(go(third.card, 3, 10).interval >= 1) // as in Anki
+  const fourth = go({ ...known, lapses: 3 }, 1, 0)
+  assert.deepEqual([fourth.interval, fourth.card.lapses], [-600, 4])
+  const once = go(fourth.card, 3, 10)
+  assert.deepEqual([once.interval, once.card.state], [-600, 'relearning'])
+  const twice = go(once.card, 3, 20)
+  assert.ok(twice.interval >= 1 && twice.card.state === 'review')
+  const again = go(once.card, 1, 20) // starts over, without counting as another miss
+  assert.deepEqual([again.interval, again.card.lapses, go(again.card, 3, 30).interval], [-600, 4, -600])
+  assert.ok(go(fourth.card, 4, 10).interval >= 1) // Easy skips the extra step
+  assert.deepEqual([2, 3, 4].map((r) => go({ ...known, lapses: 9 }, r, 0).interval), [2, 3, 4].map((r) => go(known, r, 0).interval))
+  assert.ok(go({ ...fourth.card, steps_left: 1 }, 3, 10).interval >= 1) // already waiting when this rule arrived
+})
+
 test('a learning step past the end of the study day waits for that day', () => {
   const o = outcomes(fresh, settings, new Date('2026-12-25T03:55:00Z'), 0)
   assert.ok(o[1].card.due_at && !o[1].card.due_on)
