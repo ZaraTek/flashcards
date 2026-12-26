@@ -70,6 +70,19 @@ test('Turkish always goes on the front, and notes on ideas stay out of the reque
   assert.ok(!JSON.stringify(sent[1].body).includes('Secret Book'))
 })
 
+test('spoken words are sorted into a word and a note, and nothing is saved', async (t) => {
+  const { db, ask, sent } = await setup(t, (n) => openai(n === 1 ? { word: ' R&D ', note: '' } : { word: '', note: 'x' }))
+  const a = await ask({ action: 'hear', style: 'english', heard: 'um add R and D' })
+  assert.deepEqual([a.status, a.word, a.note], [200, 'R&D', '']) // for the form, so not HTML
+  assert.match(sent[0].body.messages[1].content, /um add R and D/)
+  assert.match((await ask({ action: 'hear', style: 'turkish', heard: 'merak' })).error, /didn't fit/) // a word is needed
+  assert.equal(sent.length, 3)
+  assert.equal((await ask({ action: 'hear', style: 'idea', heard: 'emergence, from Secret Book' })).status, 400)
+  assert.equal((await ask({ action: 'hear', style: 'english', heard: ' ' })).status, 400)
+  assert.equal(sent.length, 3)
+  assert.equal((await query(db, me, 'select 1 from flashcards.notes')).length, 0)
+})
+
 test('bad answers are asked for once more, then nothing is saved', async (t) => {
   const { db, deck, ask, sent } = await setup(t, (n) => openai(n === 1 ? 'no' : n === 2 ? ENGLISH : { Definition: 'only this' }))
   const add = () => ask({ action: 'add', request: randomUUID(), deck, style: 'english', word: 'x', note: '' })

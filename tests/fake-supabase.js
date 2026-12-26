@@ -68,7 +68,8 @@ export const pretendAi = async (url, init) => {
   if (url.endsWith('/models')) return Response.json({ data: [{ id: 'small-model' }, { id: 'large-model' }, { id: 'text-embedding' }] })
   await new Promise((r) => setTimeout(r, 700))
   const [system, user] = JSON.parse(init.body).messages.map((m) => m.content)
-  const card = system.includes('Turkish') ? { Turkish: 'merak', 'Part of Speech': 'noun', English: 'curiosity', Example: 'Merak ettiğim çok şey var.', 'Example Translation': 'There are many things I am curious about.' }
+  const card = user.startsWith('Heard: ') ? { word: 'serendipity', note: 'from a podcast' }
+    : system.includes('Turkish') ? { Turkish: 'merak', 'Part of Speech': 'noun', English: 'curiosity', Example: 'Merak ettiğim çok şey var.', 'Example Translation': 'There are many things I am curious about.' }
     : system.includes('concept') ? { Description: 'The idea that a system can show behaviour none of its parts have alone. Ant colonies and traffic jams are common examples.' }
     : { 'Part of Speech': 'noun', Definition: 'The luck of finding something good without looking for it.', Example: 'Meeting her on the wrong train was pure serendipity.' }
   if (user.includes('nonsense')) return Response.json({ choices: [{ message: { content: 'Sorry, no.' } }] })

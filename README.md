@@ -39,7 +39,7 @@ change the other app's setup.
 
 6. **Let AI write cards** (optional). In **Edge Functions**, choose **Deploy a new function >
    Via Editor**, name it `flashcards-ai`, replace the sample code with
-   `server/flashcards-ai.ts` and deploy. If it ends up with another name in its URL, put
+   `server/flashcards-ai.ts` and deploy. Do this again whenever that file changes. If it ends up with another name in its URL, put
    `VITE_AI_FUNCTION=that-name` in `web/.env.local`. Leave its JWT check on. Then open **AI settings**
    in the app and add a key from Claude, OpenAI, Gemini, OpenRouter, or any service with
    an OpenAI-style API.
@@ -129,6 +129,12 @@ cards.
 If the word is already in that deck or its subdecks, it asks first: **Open it** or **Add anyway**. A word typed in
 English for a Turkish card can only be checked once the card is written, so that one is saved and then
 flagged, with **Remove** beside it.
+
+**Speak**, under the word, fills in the card by voice: say the word, and anything you'd like in the note. The browser turns
+speech into text (Chrome and Safari may send the sound to Google or Apple for that), then your AI service sorts it into word
+and note and fixes what was misheard. Check it, then tap **Add card**. For ideas the words go in as heard, since notes on
+ideas are never sent to the AI. If an iPhone won't listen when the app is opened from the Home Screen, use the microphone
+on its keyboard, or open the page in Safari.
 
 **Browse**, the second tab at the bottom, finds any word by its text, deck, tag or state (new, due,
 learning, weak or suspended). Searching ignores capitals and formatting, and plain letters find Turkish

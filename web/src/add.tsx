@@ -5,6 +5,7 @@ import { Icon } from './icons'
 import { Html } from './review'
 import type { Card } from './session'
 import type { DeckRow, Style } from './study'
+import { listen } from './voice'
 
 const STYLES: [Style, string][] = [['english', 'English word'], ['turkish', 'Target language word'], ['idea', 'Idea']]
 export const LAST_DECK = 'flashcards-add-deck'
@@ -26,7 +27,10 @@ export function Add({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack: 
   const [, draw] = useState({}), jobs = kept
   const setJobs = (f: (all: Job[]) => Job[]) => { kept = f(kept); draw({}) }
   const [error, setError] = useState('')
-  const word = useRef<HTMLInputElement>(null)
+  const word = useRef<HTMLInputElement>(null), note = useRef<HTMLTextAreaElement>(null)
+  const [voice, setVoice] = useState<{ state: 'listening' | 'sorting'; lang: string; text: string } | null>(null)
+  const [voiceError, setVoiceError] = useState('')
+  const mic = useRef<ReturnType<typeof listen> | null>(null), here = useRef(true)
 
   function choose(id: string, from = decks!) {
     setDeck(id)
@@ -40,6 +44,7 @@ export function Add({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack: 
     choose(open.some((d) => String(d.deck_id) === wanted) ? wanted : '', open)
   }
   useEffect(() => { setJobs((all) => all.filter((j) => !j.removed && (!j.card || j.twin))) }, [])
+  useEffect(() => () => { here.current = false; mic.current?.cancel() }, [])
   useEffect(() => { refresh().catch((e) => setError((e as Error).message)) }, [])
 
   const update = (request: string, change: Partial<Job>) => setJobs((all) => all.map((j) => (j.request === request ? { ...j, ...change } : j)))
@@ -62,11 +67,35 @@ export function Add({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack: 
     }
     catch (e) { update(request, { error: (e as Error).message }) }
   }
+  /** Fills in the form from speech, to be checked before adding. */
+  function speak(lang: string) {
+    const as = style!
+    setVoiceError('')
+    setVoice({ state: 'listening', lang, text: '' })
+    mic.current = listen(lang, (text) => setVoice({ state: 'listening', lang, text }), async (heard, problem) => {
+      let said = { word: heard, note: '' }
+      if (problem) setVoiceError(problem)
+      // Notes on ideas are never sent to the AI, and this might hold one.
+      if (heard && as !== 'idea') {
+        setVoice({ state: 'sorting', lang, text: heard })
+        try { said = await ai<typeof said>({ action: 'hear', style: as, heard }) }
+        catch (e) {
+          const why = (e as Error).message
+          if (here.current) setVoiceError(`These are the words as heard, not checked by AI. ${why === 'Unknown request.' ? 'Deploy the latest server/flashcards-ai.ts in Supabase first.' : why}`)
+        }
+      }
+      if (!here.current) return
+      setVoice(null)
+      if (!said.word) return
+      word.current!.value = said.word
+      if (said.note) note.current!.value = [note.current!.value.trim(), said.note].filter(Boolean).join('\n')
+    })
+  }
   function submit(e: SubmitEvent) {
     e.preventDefault()
     const form = e.currentTarget as HTMLFormElement, f = new FormData(form)
     const text = String(f.get('word')).trim()
-    if (!text || !style) return
+    if (!text || !style || voice) return
     setError('')
     try {
       const id = +deck
@@ -92,15 +121,23 @@ export function Add({ load, onBack }: { load: () => Promise<DeckRow[]>; onBack: 
       {error && <p class="error" role="alert">{error}</p>}
       {!decks && !error && <p class="muted">Loading…</p>}
       {decks && <form class="form" onSubmit={submit}>
-        <label>Deck<select value={deck} required onChange={(e) => choose(e.currentTarget.value)}>
+        <label>Deck<select value={deck} required disabled={!!voice} onChange={(e) => choose(e.currentTarget.value)}>
           <option value="" disabled>Choose a deck</option>
           {decks.map((d) => <option key={d.deck_id} value={String(d.deck_id)}>{'\u2003'.repeat(d.depth)}{d.label}</option>)}</select></label>
         <fieldset><legend>Card type</legend><div class="pick">{STYLES.map(([id, name]) => (
-          <label key={id}><input type="radio" name="style" required checked={style === id} onChange={() => setStyle(id)} />{name}</label>))}</div></fieldset>
+          <label key={id}><input type="radio" name="style" required disabled={!!voice} checked={style === id} onChange={() => setStyle(id)} />{name}</label>))}</div></fieldset>
         <label>{style === 'idea' ? 'Word or idea' : style === 'turkish' ? 'Word, in Turkish or English' : 'Word'}
           <input ref={word} name="word" required maxLength={200} autocapitalize="off" autocomplete="off" /></label>
-        <label>Your note (optional)<textarea name="note" rows={2} maxLength={5000} placeholder="Added to the card as you write it" /></label>
-        <button>Add card</button>
+        {style && <div class="speak">
+          {(style === 'turkish' ? [['tr-TR', 'Speak Turkish'], ['en-US', 'Speak English']] : [['en-US', 'Speak']]).map(([lang, label]) => (
+            voice?.state === 'listening' && voice.lang === lang
+              ? <button key={lang} type="button" onClick={() => mic.current?.stop()}><Icon name="mic" />Stop</button>
+              : <button key={lang} type="button" class="second" disabled={!!voice} onClick={() => speak(lang)}><Icon name="mic" />{label}</button>))}
+          <p role="status">{voice ? voice.text || 'Listening…' : ''}{voice?.state === 'sorting' && <small> Checking…</small>}</p>
+          {voiceError && <p class="learn" role="alert">{voiceError}</p>}
+        </div>}
+        <label>Your note (optional)<textarea ref={note} name="note" rows={2} maxLength={5000} placeholder="Added to the card as you write it" /></label>
+        <button disabled={!!voice}>Add card</button>
       </form>}
       <div aria-live="polite">{jobs.map((j) => (
         <article class="added" key={j.request}>

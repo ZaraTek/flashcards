@@ -238,6 +238,7 @@ h2 { font-size: 1.1rem; margin: 2rem 0 .75rem; }
 .added .word { font: 600 1.4rem/1.2 var(--serif); }
 .added p { margin: .3rem 0; } .added hr { display: none; }
 .added .row { margin: .3rem -.7rem -.4rem 0; } .added .row a { margin-left: -.7rem; }
+.speak { display: flex; flex-wrap: wrap; gap: .5rem; } .speak button { padding-inline: .8rem; font-size: .95rem; } .speak p { flex-basis: 100%; } .speak p:empty { display: none; }
 .example { font-style: italic; }
 .mine { white-space: normal; margin-top: 1rem; padding: .6rem 1rem; border-radius: .75rem; background: var(--bg); text-align: left; font-size: 1.05rem; }
 
